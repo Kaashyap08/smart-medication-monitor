@@ -10,4 +10,5 @@ The Smart Medication Monitor has been implemented using:
 • BUZZER  
 • LOAD SENSOR  
 • BATTERY 
+
 It can be implemented in websites such as wokwii with reference to the cirsuit diagram present in Smart Pill Box Report.
