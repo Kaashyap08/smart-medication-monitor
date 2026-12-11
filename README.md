@@ -4,6 +4,7 @@ SPB without FSR402.txt: One which doesn't include the the weight sensor, FSR402 
 SPB Code.txt: Includes all the components required to run the Smart Medication Monitor.
 The procedure for executing the Smart Medication Monitor has been shown in Smart Pill Box Report. 
 The Smart Medication Monitor has been implemented using:
+
 • ESP32  
 • RTC MODULE  
 • REED SWITCH  
