@@ -1,0 +1,158 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include "time.h"
+
+// ---------- Pin Definitions ----------
+#define BUZZER_PIN 19
+#define LED_PIN 21
+#define BUTTON_PIN 18
+
+// ---------- Sleep Interval ----------
+const uint64_t uS_TO_SLEEP = 70ULL * 1000000ULL;  // 70 seconds
+
+// ---------- WiFi ----------
+const char* ssid = "Kaashyap's Galaxy M31";
+const char* password = "jdct0028";
+
+// ---------- Firebase ----------
+String firebaseUrl = "https://smart-pill-box-cc19d-default-rtdb.asia-southeast1.firebasedatabase.app/test.json";
+
+// ---------- NTP / IST ----------
+const char* ntpServer = "pool.ntp.org";
+const long gmtOffset_sec = 19800; // +5:30 IST
+const int daylightOffset_sec = 0;
+
+// ---------- Function Prototypes ----------
+String getCurrentTime();
+void sendToFirebase(String msg);
+void alarmActions();
+
+// ---------- Setup ----------
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(LED_PIN, OUTPUT);
+
+  // Use INPUT_PULLUP and connect button between GPIO 18 and GND
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+
+  // WiFi connection
+  Serial.print("Connecting to WiFi");
+  WiFi.begin(ssid, password);
+  unsigned long start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) {
+    delay(300);
+    Serial.print(".");
+  }
+  if (WiFi.status() == WL_CONNECTED) Serial.println("\n✅ WiFi connected!");
+  else Serial.println("\n⚠️ WiFi not connected, continuing offline.");
+
+  // NTP setup
+  if (WiFi.status() == WL_CONNECTED) {
+    configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
+    Serial.println("⏰ Waiting for NTP time...");
+    time_t now = time(nullptr);
+    while (now < 1609459200) {  // wait for valid timestamp
+      delay(500);
+      now = time(nullptr);
+    }
+    Serial.println("⏰ Time synchronized.");
+  }
+
+  Serial.printf("Next sleep in %llu seconds...\n", uS_TO_SLEEP / 1000000ULL);
+}
+
+// ---------- Main Loop ----------
+void loop() {
+  // Detect manual pill confirmation (outside alarm)
+  if (digitalRead(BUTTON_PIN) == LOW) {
+    delay(50); // debounce
+    if (digitalRead(BUTTON_PIN) == LOW) {
+      Serial.println("✅ Pill taken manually (button pressed)");
+      sendToFirebase("Pill taken manually");
+
+      // Wait for button release to prevent multiple triggers
+      while (digitalRead(BUTTON_PIN) == LOW);
+      delay(100);
+    }
+  }
+
+  // Simulated alarm trigger
+  Serial.println("\n=== Alarm Started ===");
+  alarmActions();
+
+  delay(30000);  // Wait 30 seconds before next cycle
+}
+
+// ---------- Alarm ----------
+void alarmActions() {
+  unsigned long start = millis();
+  unsigned long duration = 5000; // Alarm duration (5 seconds)
+  bool pillTaken = false;
+
+  Serial.println("🔔 Alarm ON for 5 seconds...");
+
+  while (millis() - start < duration) {
+    tone(BUZZER_PIN, 1000);
+    digitalWrite(LED_PIN, HIGH);
+
+    // Check if button is pressed during alarm
+    if (digitalRead(BUTTON_PIN) == LOW) {
+      delay(50); // debounce
+      if (digitalRead(BUTTON_PIN) == LOW) {
+        noTone(BUZZER_PIN);
+        digitalWrite(LED_PIN, LOW);
+        Serial.println("✅ Pill taken during alarm (button pressed)");
+        sendToFirebase("Pill taken during alarm");
+        pillTaken = true;
+
+        // Wait until button released
+        while (digitalRead(BUTTON_PIN) == LOW);
+        delay(100);
+        break;
+      }
+    }
+
+    delay(50);
+  }
+
+  // Stop buzzer and LED after alarm duration
+  noTone(BUZZER_PIN);
+  digitalWrite(LED_PIN, LOW);
+
+  // Send missed-pill status if not pressed
+  if (!pillTaken) {
+    Serial.println("❌ Pill not taken after alarm.");
+    sendToFirebase("Pill not taken after alarm");
+  }
+
+  Serial.println("=== Alarm Ended ===\n");
+  Serial.flush();   // Ensures all serial messages are printed
+}
+
+// ---------- Time ----------
+String getCurrentTime() {
+  time_t now = time(nullptr);
+  struct tm timeinfo;
+  localtime_r(&now, &timeinfo);
+  char buffer[25];
+  strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &timeinfo);
+  return String(buffer);
+}
+
+// ---------- Firebase ----------
+void sendToFirebase(String msg) {
+  if (WiFi.status() == WL_CONNECTED) {
+    HTTPClient http;
+    http.begin(firebaseUrl);
+    http.addHeader("Content-Type", "application/json");
+    String timestamp = getCurrentTime();
+    String payload = "{\"timestamp\": \"" + timestamp + "\", \"message\": \"" + msg + "\"}";
+    int code = http.PUT(payload);
+    Serial.printf("📡 Firebase response: %d\n", code);
+    http.end();
+  } else {
+    Serial.println("⚠️ WiFi not connected, skipping Firebase send.");
+  }
+}

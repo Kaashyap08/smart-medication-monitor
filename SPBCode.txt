@@ -1,0 +1,88 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include "HX711.h"
+
+#define BUZZER_PIN 17
+#define LED_PIN    16
+#define BUTTON_PIN 18
+
+// wake interval: 6 hours -> microseconds
+const uint64_t uS_TO_SLEEP = 6ULL * 60ULL * 60ULL * 1000000ULL;
+
+const char* ssid = "Wokwi-GUEST";
+const char* password = "";
+
+String firebaseUrl = "https://smart-pill-box-8512b-default-rtdb.asia-southeast1.firebasedatabase.app/test.json";
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(LED_PIN, OUTPUT);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+
+  // Connect WiFi (optional: only if sending to Firebase)
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting WiFi");
+  unsigned long start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) {
+    delay(200);
+    Serial.print('.');
+  }
+  if (WiFi.status() == WL_CONNECTED) Serial.println("\nWiFi connected");
+  else Serial.println("\nWiFi not connected (continuing)");
+
+  // Detect wake reason
+  esp_sleep_wakeup_cause_t wakeReason = esp_sleep_get_wakeup_cause();
+  if (wakeReason == ESP_SLEEP_WAKEUP_TIMER) {
+    Serial.println("Woke from timer — trigger alarm actions.");
+    alarmActions();
+  } else if (wakeReason == ESP_SLEEP_WAKEUP_EXT0 || wakeReason == ESP_SLEEP_WAKEUP_EXT1) {
+    Serial.println("Woke from external wake source.");
+  } else {
+    Serial.println("Normal boot (or other wake)");
+  }
+
+  // OPTIONAL: if button pressed now, treat as manual confirm
+  if (digitalRead(BUTTON_PIN) == LOW) {
+    Serial.println("Manual button pressed — alarm acknowledged.");
+    sendToFirebase("manual");
+    tone(BUZZER_PIN, 1500, 200);
+    delay(300);
+  }
+
+  // configure timer wake (from now)
+  esp_sleep_enable_timer_wakeup(uS_TO_SLEEP);
+  Serial.printf("Going to deep sleep for %llu seconds...\n", uS_TO_SLEEP / 1000000ULL);
+  delay(200);
+  esp_deep_sleep_start();
+}
+
+void loop() {
+  // never reached because esp_deep_sleep_start() resets CPU on wake.
+}
+
+void alarmActions() {
+  // ring buzzer + LED
+  digitalWrite(LED_PIN, HIGH);
+  tone(BUZZER_PIN, 1000, 1500);
+  delay(1600);
+  digitalWrite(LED_PIN, LOW);
+
+  // send to Firebase (best-effort if WiFi connected)
+  sendToFirebase("timer");
+}
+
+void sendToFirebase(const char* reason) {
+  if (WiFi.status() == WL_CONNECTED) {
+    HTTPClient http;
+    http.begin(firebaseUrl);
+    http.addHeader("Content-Type", "application/json");
+
+    String payload = "{\"event\": \"" + String(reason) + "\", \"ts\": " + String(millis()) + "}";
+    int code = http.PUT(payload);
+    Serial.print("Firebase code: "); Serial.println(code);
+    http.end();
+  } else {
+    Serial.println("WiFi not connected, skipping Firebase send.");
+  }
+}
